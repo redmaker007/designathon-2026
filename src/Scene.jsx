@@ -1,108 +1,97 @@
 /**
- * Scene.jsx — React Three Fiber canvas root
- * ───────────────────────────────────────────
- * Mounts all 3D stations. Depth of Field post-processing is only
- * active during ITEM_FOCUS.
+ * Scene.jsx — React Three Fiber canvas + scene router (V2)
+ * ─────────────────────────────────────────────────────────
+ * Dynamically mounts only the active scene component inside the Canvas,
+ * preventing geometry from all acts loading simultaneously.
+ *
+ * Routing table:
+ *   SCENE_GARAGE  → <GarageScene />
+ *   (future acts added here as Stage 2 / 3)
  */
 import React, { Suspense } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { Environment, Preload } from '@react-three/drei'
-import { EffectComposer, DepthOfField } from '@react-three/postprocessing'
 
 import CameraController      from './components/CameraController'
-import Lighting              from './components/Lighting'
-import DeskEnvironment       from './components/DeskEnvironment'
-import RecyclingBin          from './components/RecyclingBin'
-import ConveyorBelt          from './components/ConveyorBelt'
-import BalingStation         from './components/BalingStation'
-import ManufacturingStation  from './components/ManufacturingStation'
+import GarageScene            from './components/scenes/GarageScene'
+import OvercookedBeltScene    from './components/scenes/OvercookedBeltScene'
+import AlleyLoadingScene      from './components/scenes/AlleyLoadingScene'
+import PhysicsMoldingScene    from './components/scenes/PhysicsMoldingScene'
 
 export default function Scene({
   sceneState,
-  selectedItem,
-  beltPaused, sortMode, beltSpeed,
-  balesInTruck,
+  garageScore,
+  selectedTrash,
+  clearedTrash,
+  pendingThrow,
+  sortingScore,
+  mfgPellets,
   mfgPhase,
-  onBinClick, onBeltClick, onItemClick,
-  onBalingClick, onManufacturingClick,
-  onBaleSnapped, onBaleReset,
-  onMfgPhaseComplete,
+  onTrashClick,
+  onThrowAnimComplete,
+  onItemScored,
+  onBaleLoaded,
+  onMfgPhaseChange,
+  onSceneComplete,
 }) {
   return (
     <Canvas
       shadows
-      camera={{ position: [0, 5, 12], fov: 45, near: 0.1, far: 120 }}
+      camera={{ position: [0, 2.8, 7.0], fov: 65, near: 0.1, far: 200 }}
       dpr={[1, 2]}
       gl={{
-        antialias: true,
-        alpha: false,
-        toneMapping: 4,           // THREE.ACESFilmicToneMapping
-        toneMappingExposure: 1.1,
+        antialias:            true,
+        alpha:                false,
+        toneMapping:          4,       // THREE.ACESFilmicToneMapping
+        toneMappingExposure:  1.0,
       }}
-      style={{ background: '#050510' }}
+      style={{ background: '#080810' }}
     >
       <Suspense fallback={null}>
 
-        {/* ── Camera (GSAP-driven, no mesh) ─────────────────────── */}
+        {/* ── Camera (GSAP-driven, no mesh) ─────────────────────────── */}
         <CameraController sceneState={sceneState} />
 
-        {/* ── Lighting rig ──────────────────────────────────────── */}
-        <Lighting sortMode={sortMode} sceneState={sceneState} />
+        {/* ── HDRI environment for physical material reflections ─────── */}
+        <Environment preset="warehouse" background={false} />
 
-        {/* ── HDRI for reflections ──────────────────────────────── */}
-        <Environment preset="studio" background={false} />
+        {/* ── Scene router: only the active scene is mounted ────────── */}
+        {sceneState === 'SCENE_GARAGE' && (
+          <GarageScene
+            garageScore={garageScore}
+            selectedTrash={selectedTrash}
+            clearedTrash={clearedTrash}
+            pendingThrow={pendingThrow}
+            onTrashClick={onTrashClick}
+            onThrowAnimComplete={onThrowAnimComplete}
+            onSceneComplete={onSceneComplete}
+          />
+        )}
 
-        {/* ── Act 1: Desk surface, floor, walls ─────────────────── */}
-        <DeskEnvironment sceneState={sceneState} />
+        {/* TRANSITION_1, TRANSITION_2, TRANSITION_3: no 3D geometry;   */}
+        {/* the full-screen fade overlay in UI.jsx covers the canvas.   */}
 
-        {/* ── Act 2: Recycling Bin (front-left) ─────────────────── */}
-        {/*   TO REPLACE: see RecyclingBin.jsx for GLB swap notes    */}
-        <RecyclingBin
-          sceneState={sceneState}
-          selectedItem={selectedItem}
-          onBinClick={onBinClick}
-          onItemClick={onItemClick}
-        />
+        {sceneState === 'SCENE_SORTING' && (
+          <OvercookedBeltScene
+            sortingScore={sortingScore}
+            onItemScored={onItemScored}
+            onSceneComplete={onSceneComplete}
+          />
+        )}
 
-        {/* ── Act 3: Conveyor Belt (front-right) ────────────────── */}
-        {/*   TO REPLACE: see ConveyorBelt.jsx for GLB swap notes    */}
-        <ConveyorBelt
-          sceneState={sceneState}
-          beltPaused={beltPaused}
-          sortMode={sortMode}
-          beltSpeed={beltSpeed}
-          onBeltClick={onBeltClick}
-        />
+        {sceneState === 'SCENE_LOADING' && (
+          <AlleyLoadingScene
+            onBaleLoaded={onBaleLoaded}
+            onSceneComplete={onSceneComplete}
+          />
+        )}
 
-        {/* ── Act 4: Baling & Shipping (back-left) ──────────────── */}
-        {/*   TO REPLACE: see BalingStation.jsx for GLB swap notes   */}
-        <BalingStation
-          sceneState={sceneState}
-          balesInTruck={balesInTruck}
-          onBaleSnapped={onBaleSnapped}
-          onBaleReset={onBaleReset}
-          onBalingClick={onBalingClick}
-        />
-
-        {/* ── Act 5: Manufacturing (back-right) ─────────────────── */}
-        {/*   TO REPLACE: see ManufacturingStation.jsx for GLB notes */}
-        <ManufacturingStation
-          sceneState={sceneState}
-          mfgPhase={mfgPhase}
-          onPhaseComplete={onMfgPhaseComplete}
-          onMfgClick={onManufacturingClick}
-        />
-
-        {/* ── Post-processing: Depth of Field (ITEM_FOCUS only) ─── */}
-        {sceneState === 'ITEM_FOCUS' && (
-          <EffectComposer multisampling={4}>
-            <DepthOfField
-              focusDistance={0.022}
-              focalLength={0.045}
-              bokehScale={5}
-              height={600}
-            />
-          </EffectComposer>
+        {sceneState === 'SCENE_MANUFACTURING' && (
+          <PhysicsMoldingScene
+            mfgPellets={mfgPellets}
+            mfgPhase={mfgPhase}
+            onPhaseChange={onMfgPhaseChange}
+          />
         )}
 
         <Preload all />

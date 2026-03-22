@@ -1,117 +1,108 @@
 /**
- * UI.jsx — HTML overlay layer
- * ────────────────────────────
+ * UI.jsx — HTML overlay layer (V2)
+ * ──────────────────────────────────
  * All panels sit above the WebGL canvas via position:fixed.
  * Framer Motion AnimatePresence drives every entrance / exit.
  *
  * States → panels rendered:
- *   MENU          → TitleBanner
- *   BIN           → scene-hint
- *   ITEM_FOCUS    → ItemInfoCard + StatsRow
- *   BELT          → BeltPanel
- *   BALING        → BalingPanel (truck capacity bar)
- *   MANUFACTURING → MfgPanel (two action buttons)
- *   (all non-MENU) → BackButton
+ *   SCENE_GARAGE (no selection)  → GarageHint + ScoreDisplay
+ *   SCENE_GARAGE (item selected) → ItemInfoCard + ThrowPanel + BackButton
+ *   TRANSITION_*                 → FadeOverlay (full-screen black)
  */
 import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useControls } from 'leva'
 
-// ── Item data ─────────────────────────────────────────────────────────────
-const ITEM_INFO = {
+// ── Garage item data ───────────────────────────────────────────────────────
+const GARAGE_ITEM_INFO = {
   can: {
-    name: 'Aluminum Can', emoji: '🥤', accentColor: '#6ab4ff',
-    stats: [
-      { label: 'Recyclability', value: '100%' },
-      { label: 'Energy Saved',  value: '95%'  },
-      { label: 'CO₂ Reduced',   value: '9kg'  },
-      { label: 'Decompose',     value: '500yr' },
-    ],
-    description:
-      'Aluminum is infinitely recyclable without quality loss. One recycled can saves enough energy to power a TV for 3 hours. The loop takes just 60 days from bin to shelf.',
-  },
-  bottle: {
-    name: 'Glass Bottle', emoji: '🍶', accentColor: '#44ccff',
+    name: 'Aluminum Can', emoji: '🥤', accentColor: '#6ab4ff', recyclable: true,
+    tag: 'Recyclable',
     stats: [
       { label: 'Recyclability', value: '100%'  },
-      { label: 'Energy Saved',  value: '30%'   },
-      { label: 'CO₂ Reduced',   value: '315g'  },
-      { label: 'Decompose',     value: '1M yr'  },
+      { label: 'Energy Saved',  value: '95%'   },
+      { label: 'CO₂ Reduced',   value: '9 kg'  },
+      { label: 'Decompose',     value: '500 yr' },
     ],
     description:
-      'Glass can be recycled endlessly with zero quality degradation. Made from natural materials, it keeps harmful waste out of landfills for millennia.',
+      'Aluminum is infinitely recyclable without quality loss. One recycled can saves enough energy to power a TV for 3 hours — and it loops back to shelf in just 60 days.',
   },
-  paper: {
-    name: 'Paper & Cardboard', emoji: '📄', accentColor: '#f0c060',
+  bottle: {
+    name: 'Newspaper / Paper', emoji: '📦', accentColor: '#f0c060', recyclable: true,
+    tag: 'Recyclable',
     stats: [
-      { label: 'Recyclability', value: '85%'    },
-      { label: 'Energy Saved',  value: '65%'    },
-      { label: 'Trees Saved',   value: '17/t'   },
-      { label: 'Decompose',     value: '2-6 wk' },
+      { label: 'Decompose',     value: '2–6 wk'      },
+      { label: 'Carbon Saved',  value: '1.3 kg CO₂e' },
+      { label: 'Water Saved',   value: '26 L / kg'   },
+      { label: 'Recycle Limit', value: '5–7 times'   },
     ],
     description:
-      'Recycling one tonne of paper saves 17 trees, 7,000 gallons of water, and 380 gallons of oil. Fibres can be recycled up to 7 times.',
+      'Did you know? Paper can be recycled up to 5 to 7 times! Recycling one tonne of waste paper saves 17 trees and 26,000 litres of water.',
+  },
+  newspaper: {
+    name: 'Plastic Bottle', emoji: '🍶', accentColor: '#44ccff', recyclable: true,
+    tag: 'Recyclable',
+    stats: [
+      { label: 'Recyclability', value: '80%'   },
+      { label: 'Oil Saved',     value: '75 mL' },
+      { label: 'CO₂ Reduced',   value: '60 g'  },
+      { label: 'Decompose',     value: '450 yr' },
+    ],
+    description:
+      'PET plastic bottles can be melted down and spun into new bottles or polyester fibre. Recycling one tonne avoids over 1.5 tonnes of CO₂ emissions.',
+  },
+  wrapper: {
+    name: 'Chip Wrapper', emoji: '🍟', accentColor: '#ff9944', recyclable: false,
+    tag: 'Non-Recyclable',
+    stats: [
+      { label: 'Recyclability', value: '~0%'    },
+      { label: 'Material',      value: 'Multi'  },
+      { label: 'Layers',        value: '5–7'    },
+      { label: 'Decompose',     value: '80 yr'  },
+    ],
+    description:
+      'Crisp packets are laminated multi-layer films — metalised plastic bonded to foil. Standard recycling facilities cannot separate these layers, so they end up in landfill.',
+  },
+  styrofoam: {
+    name: 'Styrofoam Cup', emoji: '☕', accentColor: '#ff6b6b', recyclable: false,
+    tag: 'Non-Recyclable',
+    stats: [
+      { label: 'Recyclability', value: '<1%'    },
+      { label: 'Material',      value: 'EPS'    },
+      { label: 'Density',       value: '98% air' },
+      { label: 'Decompose',     value: '500 yr' },
+    ],
+    description:
+      'Expanded polystyrene is 98% air, making it extremely light and bulky — uneconomical to collect and transport. It also breaks into microplastics that contaminate waterways.',
   },
 }
 
-const SORT_MODE_LABELS = ['Standard Sort', 'Eco Mode',  'Priority Alert']
-const SORT_MODE_ICONS  = ['⊙',            '🌿',        '⚠']
-
-// ── Shared motion presets ─────────────────────────────────────────────────
+// ── Motion presets ─────────────────────────────────────────────────────────
 const fadeUp = {
   initial: { opacity: 0, y: 24 }, animate: { opacity: 1, y: 0 },
   exit: { opacity: 0, y: -16 },
-  transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.48, ease: [0.22, 1, 0.36, 1] },
 }
 const fadeRight = {
   initial: { opacity: 0, x: 48 }, animate: { opacity: 1, x: 0 },
   exit: { opacity: 0, x: 48 },
-  transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.48, ease: [0.22, 1, 0.36, 1] },
 }
 const fadeLeft = {
   initial: { opacity: 0, x: -24 }, animate: { opacity: 1, x: 0 },
   exit: { opacity: 0, x: -24 },
-  transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.38, ease: [0.22, 1, 0.36, 1] },
 }
 const fadeBottom = {
   initial: { opacity: 0, y: 56 }, animate: { opacity: 1, y: 0 },
   exit: { opacity: 0, y: 56 },
-  transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.48, ease: [0.22, 1, 0.36, 1] },
 }
 
-// ── Sub-components ────────────────────────────────────────────────────────
-
-function TitleBanner() {
-  // 定义控制面板里的 UI 参数
-  const { titleSize, titleTop, titleLeft } = useControls('📝 标题设置 (Title)', {
-    titleSize: { value: 3.8, min: 1, max: 8, step: 0.1, label: '大标题字号(rem)' },
-    titleTop: { value: 52, min: 0, max: 200, step: 1, label: '距顶端距离(px)' },
-    titleLeft: { value: 33, min: 0, max: 100, step: 1, label: '左右偏移(%)' },
-  })
-
-  return (
-    <motion.div 
-      className="title-banner" 
-      {...fadeUp}
-      // 用内联样式覆盖掉 CSS 里的默认位置
-      style={{ top: titleTop, left: `${titleLeft}%` }}
-    >
-      <div className="title-tag">DESIGNATHON 2026</div>
-      {/* 把字号变量塞给标题 */}
-      <h1 className="main-title" style={{ fontSize: `${titleSize}rem` }}>
-        Sustainable <em>Future</em>
-      </h1>
-      <p className="main-subtitle">
-        Explore our four interactive stations — click any to begin
-      </p>
-    </motion.div>
-  )
-}
+// ── Sub-components ─────────────────────────────────────────────────────────
 
 function BackButton({ onClick }) {
   return (
-    <motion.button
-      className="back-button" onClick={onClick}
+    <motion.button className="back-button" onClick={onClick}
       {...fadeLeft}
       whileHover={{ scale: 1.04, x: 4 }} whileTap={{ scale: 0.96 }}
     >
@@ -120,42 +111,46 @@ function BackButton({ onClick }) {
   )
 }
 
-function ItemInfoCard({ itemInfo }) {
+/** Item info card — right side panel */
+function ItemInfoCard({ info }) {
   return (
     <motion.div className="info-card" {...fadeRight}>
       <div className="info-card__header">
-        <span className="info-card__emoji">{itemInfo.emoji}</span>
+        <span className="info-card__emoji">{info.emoji}</span>
         <div>
-          <div className="info-card__tag">Recyclable Material</div>
-          <h2 className="info-card__name" style={{ color: itemInfo.accentColor }}>
-            {itemInfo.name}
+          <div className="info-card__tag" style={{
+            color: info.recyclable ? 'var(--c-green)' : 'var(--c-red)',
+          }}>
+            {info.tag}
+          </div>
+          <h2 className="info-card__name" style={{ color: info.accentColor }}>
+            {info.name}
           </h2>
         </div>
       </div>
       <div className="info-card__divider" />
-      <p className="info-card__desc">{itemInfo.description}</p>
+      <p className="info-card__desc">{info.description}</p>
     </motion.div>
   )
 }
 
-function StatsRow({ itemInfo }) {
+/** Stats row — bottom centre under the item card */
+function StatsRow({ info }) {
   return (
     <motion.div
       className="stats-row"
       initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 32 }}
-      transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.48, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
     >
-      {itemInfo.stats.map((s, i) => (
+      {info.stats.map((s, i) => (
         <motion.div
           key={s.label} className="stat-chip"
           initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.7 }}
-          transition={{ duration: 0.35, delay: 0.2 + i * 0.07 }}
+          transition={{ duration: 0.32, delay: 0.18 + i * 0.07 }}
         >
-          <span className="stat-chip__value" style={{ color: itemInfo.accentColor }}>
-            {s.value}
-          </span>
+          <span className="stat-chip__value" style={{ color: info.accentColor }}>{s.value}</span>
           <span className="stat-chip__label">{s.label}</span>
         </motion.div>
       ))}
@@ -163,283 +158,353 @@ function StatsRow({ itemInfo }) {
   )
 }
 
-function BeltPanel({ beltPaused, sortMode, beltSpeed, onPauseBelt, onSortMode, onAccelerate }) {
+/**
+ * Throw panel — two big buttons that appear when an item is selected.
+ * Positioned at the bottom-left so they don't overlap the info card.
+ */
+function ThrowPanel({ info, onThrowTrash }) {
   return (
-    <motion.div className="belt-panel" {...fadeBottom}>
-      <div className="belt-panel__header">
-        <span className="belt-panel__title">Control Panel</span>
-        <span className="belt-panel__status">
-          <span className={`status-dot ${beltPaused ? 'status-dot--paused' : 'status-dot--live'}`} />
-          {beltPaused ? 'Paused' : 'Live'}
-        </span>
-      </div>
-      <div className="belt-panel__controls">
-        <motion.button className="glass-btn" onClick={onPauseBelt}
-          whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-          <span className="glass-btn__icon">{beltPaused ? '▶' : '⏸'}</span>
-          <span className="glass-btn__label">{beltPaused ? 'Resume Belt' : 'Pause Belt'}</span>
+    <motion.div className="throw-panel" {...fadeBottom}>
+      <p className="throw-panel__prompt">Where does it go?</p>
+      <div className="throw-panel__btns">
+        <motion.button
+          className="glass-btn glass-btn--green throw-btn"
+          onClick={() => onThrowTrash('recycle')}
+          whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}
+        >
+          <span className="glass-btn__icon">♻</span>
+          <span className="glass-btn__label">Throw in Recycle</span>
         </motion.button>
-        <motion.button className="glass-btn glass-btn--blue" onClick={onSortMode}
-          whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-          <span className="glass-btn__icon">{SORT_MODE_ICONS[sortMode % 3]}</span>
-          <span className="glass-btn__label">{SORT_MODE_LABELS[sortMode % 3]}</span>
-          <span className="glass-btn__badge">{sortMode % 3 + 1}/3</span>
+        <motion.button
+          className="glass-btn glass-btn--red throw-btn"
+          onClick={() => onThrowTrash('non-recycle')}
+          whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}
+        >
+          <span className="glass-btn__icon">✕</span>
+          <span className="glass-btn__label">Throw in Non-Recycle</span>
         </motion.button>
-        <motion.button className="glass-btn glass-btn--gold" onClick={onAccelerate}
-          whileHover={beltSpeed < 3 ? { scale: 1.03 } : {}}
-          whileTap={beltSpeed < 3 ? { scale: 0.97 } : {}}
-          disabled={beltSpeed >= 3}>
-          <span className="glass-btn__icon">⚡</span>
-          <span className="glass-btn__label">Accelerate</span>
-          <span className="glass-btn__badge">{beltSpeed >= 3 ? 'MAX' : `${beltSpeed.toFixed(1)}×`}</span>
-        </motion.button>
-      </div>
-      <div className="speed-bar">
-        <span className="speed-bar__label">Belt Speed</span>
-        <div className="speed-bar__track">
-          <motion.div className="speed-bar__fill"
-            animate={{ width: `${(beltSpeed / 3) * 100}%` }}
-            transition={{ duration: 0.4, ease: 'easeOut' }} />
-        </div>
-        <span className="speed-bar__value">{beltSpeed.toFixed(1)}×</span>
       </div>
     </motion.div>
   )
 }
 
-// ── Act 4: Baling panel ───────────────────────────────────────────────────
-function BalingPanel({ balesInTruck }) {
-  const pct = (balesInTruck / 3) * 100
-  const isFull = balesInTruck === 3
-  const BALE_LABELS = ['Cardboard', 'Plastic', 'Metal']
-
+/** Score pill — top right, always visible in garage */
+function GarageScore({ score }) {
+  const allDone = score >= 5
   return (
-    <motion.div className="baling-panel" {...fadeBottom}>
-      <div className="baling-panel__header">
-        <span className="baling-panel__title">Truck Status</span>
-        <span className={`baling-panel__badge ${isFull ? 'baling-panel__badge--full' : ''}`}>
-          {isFull ? '🚚 Departing…' : `${balesInTruck} / 3 loaded`}
-        </span>
+    <motion.div
+      className="garage-score"
+      animate={{ borderColor: allDone ? 'rgba(0,255,136,0.7)' : 'rgba(255,255,255,0.11)' }}
+      transition={{ duration: 0.5 }}
+      {...fadeUp}
+    >
+      <span className="garage-score__label">Sorted</span>
+      <span className="garage-score__value" style={{ color: allDone ? 'var(--c-green)' : 'var(--c-text)' }}>
+        {score} / 5
+      </span>
+      <div className="garage-score__track">
+        <motion.div
+          className="garage-score__fill"
+          animate={{
+            width: `${(score / 5) * 100}%`,
+            background: allDone
+              ? 'linear-gradient(90deg, #00ff88, #00ccff)'
+              : 'linear-gradient(90deg, #4a9eff, #00ff88)',
+          }}
+          transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        />
       </div>
+    </motion.div>
+  )
+}
 
-      {/* Capacity progress bar */}
-      <div className="capacity-bar">
-        <div className="capacity-bar__track">
-          <motion.div
-            className="capacity-bar__fill"
-            animate={{ width: `${pct}%` }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            style={{
-              background: isFull
-                ? 'linear-gradient(90deg, #00ff88, #00ccff)'
-                : 'linear-gradient(90deg, #4a9eff, #00ff88)',
-            }}
-          />
-        </div>
-        <span className="capacity-bar__label">Truck Capacity</span>
+/** Sorting game HUD — top centre, visible during SCENE_SORTING */
+function SortingHUD({ score }) {
+  const pct    = Math.min(score / 15, 1)
+  const allDone = score >= 15
+  return (
+    <motion.div className="sorting-hud" {...fadeUp}>
+      <div className="sorting-hud__title">SORTING FACILITY</div>
+      <div className="sorting-hud__score" style={{ color: allDone ? 'var(--c-green)' : 'var(--c-text)' }}>
+        {score} <span className="sorting-hud__total">/ 15</span>
       </div>
+      <div className="sorting-hud__track">
+        <motion.div
+          className="sorting-hud__fill"
+          animate={{
+            width: `${pct * 100}%`,
+            background: allDone
+              ? 'linear-gradient(90deg, #00ff88, #00ccff)'
+              : 'linear-gradient(90deg, #4a9eff, #00ff88)',
+          }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        />
+      </div>
+      <div className="sorting-hud__lanes">
+        <span style={{ color: '#4a9eff' }}>🧴 Plastic → A</span>
+        <span style={{ color: '#ffd93d' }}>📄 Paper → B</span>
+        <span style={{ color: '#00ff88' }}>🫙 Glass → C</span>
+      </div>
+    </motion.div>
+  )
+}
 
-      {/* Bale slots */}
-      <div className="bale-slots">
+/** Loading scene HUD — bottom centre, visible during SCENE_LOADING */
+function LoadingHUD({ loadedBales }) {
+  const allLoaded = loadedBales >= 3
+  return (
+    <motion.div className="loading-hud" {...fadeBottom}>
+      <AnimatePresence mode="wait">
+        {allLoaded ? (
+          <motion.p
+            key="departure"
+            className="loading-hud__status loading-hud__status--go"
+            initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.35 }}
+          >
+            🚛 Truck Departure Imminent
+          </motion.p>
+        ) : (
+          <motion.p
+            key="prompt"
+            className="loading-hud__status"
+            initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.35 }}
+          >
+            Click the recycled bales to load them onto the truck
+          </motion.p>
+        )}
+      </AnimatePresence>
+      <div className="loading-hud__bales">
         {[0, 1, 2].map((i) => (
           <motion.div
             key={i}
-            className={`bale-slot ${i < balesInTruck ? 'bale-slot--filled' : ''}`}
-            animate={{ scale: i < balesInTruck ? [1, 1.15, 1] : 1 }}
-            transition={{ duration: 0.3 }}
-          >
-            <span className="bale-slot__icon">
-              {i < balesInTruck ? '📦' : '▫'}
-            </span>
-            <span className="bale-slot__label">
-              {i < balesInTruck ? BALE_LABELS[i] : 'Empty'}
-            </span>
-          </motion.div>
+            className="loading-hud__bale-pip"
+            animate={{
+              background: i < loadedBales ? 'var(--c-green)' : 'rgba(255,255,255,0.12)',
+              boxShadow:  i < loadedBales ? '0 0 10px rgba(0,255,136,0.7)' : 'none',
+            }}
+            transition={{ duration: 0.4 }}
+          />
         ))}
+        <span className="loading-hud__count">{loadedBales} / 3</span>
       </div>
-
-      <p className="baling-panel__hint">
-        {isFull
-          ? 'All bales loaded — watch the truck go!'
-          : 'Drag the coloured bales into the truck bed'}
-      </p>
     </motion.div>
   )
 }
 
-// ── Act 5: Manufacturing panel ────────────────────────────────────────────
-const MFG_PHASE_LABELS = {
-  idle:     { step: 1, text: 'Load raw pellets into the mold pipe' },
-  filling:  { step: 1, text: 'Dispensing pellets…' },
-  filled:   { step: 2, text: 'Pellets ready — activate the thermal press' },
-  pressing: { step: 2, text: 'Forming under heat & pressure…' },
-  done:     { step: 3, text: 'Bottle formed! Ready to reset.' },
+/** Full-screen fade-to-black overlay for cinematic transitions */
+function FadeOverlay({ sceneState }) {
+  const isTransition = sceneState.startsWith('TRANSITION')
+  return (
+    <AnimatePresence>
+      {isTransition && (
+        <motion.div
+          key="fade-overlay"
+          className="fade-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.75, ease: 'easeInOut' }}
+          style={{ pointerEvents: 'none' }}
+        >
+          <motion.p
+            className="fade-overlay__text"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ delay: 0.45, duration: 0.5 }}
+          >
+            Loading next scene…
+          </motion.p>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
 }
 
-function MfgPanel({ mfgPhase, onTriggerFill, onTriggerPress, onMfgReset }) {
-  const info = MFG_PHASE_LABELS[mfgPhase] ?? MFG_PHASE_LABELS.idle
+// ── Manufacturing control panel ─────────────────────────────────────────────
 
-  const fillDisabled  = mfgPhase !== 'idle'
-  const pressDisabled = mfgPhase !== 'filled'
-  const resetVisible  = mfgPhase === 'done'
-  const isFilling  = mfgPhase === 'filling'
-  const isPressing = mfgPhase === 'pressing'
-
+function MfgPanel({ pelletCount, phase, onDropPellets, onThermalPress }) {
+  const canDrop  = phase === 'idle'
+  const canPress = phase === 'idle' && pelletCount >= 20
   return (
     <motion.div className="mfg-panel" {...fadeBottom}>
-      {/* Header */}
-      <div className="mfg-panel__header">
-        <span className="mfg-panel__title">Manufacturing Console</span>
-        <span className={`mfg-panel__phase phase--${mfgPhase}`}>
-          Step {info.step}/2
-        </span>
-      </div>
+      <p className="mfg-panel__title">THERMAL MOLD CONTROL</p>
 
-      {/* Status text */}
-      <p className="mfg-panel__status">{info.text}</p>
-
-      {/* Step indicators */}
-      <div className="mfg-steps">
-        {['Pellets', 'Press', 'Done'].map((label, i) => (
-          <div
-            key={label}
-            className={`mfg-step ${info.step > i ? 'mfg-step--done' : info.step === i + 1 ? 'mfg-step--active' : ''}`}
-          >
-            <span className="mfg-step__num">{info.step > i ? '✓' : i + 1}</span>
-            <span className="mfg-step__label">{label}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Action buttons */}
-      <div className="mfg-panel__controls">
-
-        {/* Button A: Dispense Pellets */}
+      <div className="mfg-panel__pellet-row">
         <motion.button
-          className={`glass-btn glass-btn--green ${isFilling ? 'glass-btn--active' : ''}`}
-          onClick={onTriggerFill}
-          disabled={fillDisabled}
-          whileHover={!fillDisabled ? { scale: 1.03 } : {}}
-          whileTap={!fillDisabled ? { scale: 0.97 } : {}}
+          className="mfg-drop-btn"
+          style={{ '--btn-color': '#00ff88' }}
+          onClick={() => onDropPellets('green')}
+          disabled={!canDrop}
+          whileHover={canDrop ? { scale: 1.06 } : {}}
+          whileTap={canDrop ? { scale: 0.94 } : {}}
         >
-          <span className="glass-btn__icon">{isFilling ? '⟳' : '🌀'}</span>
-          <span className="glass-btn__label">
-            {isFilling ? 'Dispensing…' : 'Dispense Pellets'}
-          </span>
-          {!fillDisabled && <span className="glass-btn__badge">A</span>}
+          <span className="mfg-drop-btn__dot" />
+          Plastic
         </motion.button>
-
-        {/* Button B: Thermal Press */}
-        <motion.button
-          className={`glass-btn glass-btn--orange ${isPressing ? 'glass-btn--active' : ''}`}
-          onClick={onTriggerPress}
-          disabled={pressDisabled}
-          whileHover={!pressDisabled ? { scale: 1.03 } : {}}
-          whileTap={!pressDisabled ? { scale: 0.97 } : {}}
-        >
-          <span className="glass-btn__icon">{isPressing ? '⬇' : '🔥'}</span>
-          <span className="glass-btn__label">
-            {isPressing ? 'Forming…' : 'Thermal Press'}
-          </span>
-          {!pressDisabled && <span className="glass-btn__badge">B</span>}
-        </motion.button>
-
-        {/* Reset (only after done) */}
-        <AnimatePresence>
-          {resetVisible && (
-            <motion.button
-              className="glass-btn glass-btn--reset"
-              onClick={onMfgReset}
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              transition={{ duration: 0.35, ease: 'backOut' }}
-              whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}
-            >
-              <span className="glass-btn__icon">↺</span>
-              <span className="glass-btn__label">New Cycle</span>
-            </motion.button>
-          )}
-        </AnimatePresence>
       </div>
+
+      <div className="mfg-panel__meter">
+        <span className="mfg-panel__meter-label">Pellets in mold</span>
+        <div className="mfg-panel__meter-track">
+          <motion.div
+            className="mfg-panel__meter-fill"
+            animate={{
+              width: `${Math.min(pelletCount / 30, 1) * 100}%`,
+              background: pelletCount >= 20
+                ? 'linear-gradient(90deg, #00ff88, #4a9eff)'
+                : 'linear-gradient(90deg, #4a9eff, #ffd93d)',
+            }}
+            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+          />
+        </div>
+        <span className="mfg-panel__meter-count">{pelletCount} / 20</span>
+      </div>
+
+      <motion.button
+        className={`mfg-press-btn ${canPress ? 'mfg-press-btn--ready' : ''}`}
+        onClick={onThermalPress}
+        disabled={!canPress}
+        whileHover={canPress ? { scale: 1.04 } : {}}
+        whileTap={canPress ? { scale: 0.97 } : {}}
+      >
+        <span className="mfg-press-btn__icon">⚙</span>
+        {phase === 'pressing' ? 'PRESSING…' : 'Thermal Press'}
+      </motion.button>
     </motion.div>
   )
 }
 
-// ── Root ──────────────────────────────────────────────────────────────────
+/** Full-screen finale overlay */
+function RestartScreen({ onRestart }) {
+  return (
+    <motion.div
+      className="restart-screen"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 1.2 }}
+    >
+      <motion.div
+        className="restart-screen__card"
+        initial={{ opacity: 0, y: 32, scale: 0.92 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ delay: 0.5, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <div className="restart-screen__emoji">🌻</div>
+        <h1 className="restart-screen__title">Life Restored</h1>
+        <p className="restart-screen__body">
+          From garage waste to a blooming sunflower — you&apos;ve completed
+          the full recycling journey. Every item matters.
+        </p>
+        <motion.button
+          className="restart-screen__btn"
+          onClick={onRestart}
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.96 }}
+        >
+          ↺ Restart Experience
+        </motion.button>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+// ── Root ───────────────────────────────────────────────────────────────────
 export default function UI({
-  sceneState, selectedItem,
-  beltPaused, sortMode, beltSpeed,
-  balesInTruck,
+  sceneState,
+  garageScore,
+  selectedTrash,
+  sortingScore,
+  loadedBales,
+  mfgPelletCount,
   mfgPhase,
   onBack,
-  onPauseBelt, onSortMode, onAccelerate,
-  onTriggerFill, onTriggerPress, onMfgReset,
+  onThrowTrash,
+  onDropPellets,
+  onThermalPress,
+  onRestart,
 }) {
-  const itemInfo = selectedItem ? ITEM_INFO[selectedItem] : null
+  const itemInfo      = selectedTrash ? GARAGE_ITEM_INFO[selectedTrash] : null
+  const isGarage      = sceneState === 'SCENE_GARAGE'
+  const isSorting     = sceneState === 'SCENE_SORTING'
+  const isLoading     = sceneState === 'SCENE_LOADING'
+  const isMfg         = sceneState === 'SCENE_MANUFACTURING'
+  const itemFocused   = isGarage && !!itemInfo
 
   return (
     <div className="ui-root">
 
-      {/* Title — MENU only */}
+      {/* ── Fade to black (transition states) ──────────────────────── */}
+      <FadeOverlay sceneState={sceneState} />
+
+      {/* ── Back / Deselect button (when item is focused) ──────────── */}
       <AnimatePresence>
-        {sceneState === 'MENU' && <TitleBanner key="title" />}
+        {itemFocused && <BackButton key="back" onClick={onBack} />}
       </AnimatePresence>
 
-      {/* Back button — all non-MENU states */}
+      {/* ── Garage: score display (always visible in garage) ───────── */}
       <AnimatePresence>
-        {sceneState !== 'MENU' && <BackButton key="back" onClick={onBack} />}
+        {isGarage && <GarageScore key="score" score={garageScore} />}
       </AnimatePresence>
 
-      {/* BIN hint */}
+      {/* ── Garage: idle hint (no item selected) ───────────────────── */}
       <AnimatePresence>
-        {sceneState === 'BIN' && (
-          <motion.div key="binHint" className="scene-hint" {...fadeUp}>
-            Click a material to learn about its recyclability
+        {isGarage && !itemFocused && (
+          <motion.div key="hint" className="scene-hint" {...fadeUp}>
+            Click any trash item to inspect it
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* ITEM_FOCUS info card */}
+      {/* ── Garage: item info card (right panel) ───────────────────── */}
       <AnimatePresence>
-        {sceneState === 'ITEM_FOCUS' && itemInfo && (
-          <ItemInfoCard key="card" itemInfo={itemInfo} />
+        {itemFocused && (
+          <ItemInfoCard key={`card-${selectedTrash}`} info={itemInfo} />
         )}
       </AnimatePresence>
 
-      {/* ITEM_FOCUS stats */}
+      {/* ── Garage: stats row (bottom centre) ──────────────────────── */}
       <AnimatePresence>
-        {sceneState === 'ITEM_FOCUS' && itemInfo && (
-          <StatsRow key="stats" itemInfo={itemInfo} />
+        {itemFocused && (
+          <StatsRow key={`stats-${selectedTrash}`} info={itemInfo} />
         )}
       </AnimatePresence>
 
-      {/* BELT control panel */}
+      {/* ── Garage: throw buttons (bottom left) ────────────────────── */}
       <AnimatePresence>
-        {sceneState === 'BELT' && (
-          <BeltPanel key="belt"
-            beltPaused={beltPaused} sortMode={sortMode} beltSpeed={beltSpeed}
-            onPauseBelt={onPauseBelt} onSortMode={onSortMode} onAccelerate={onAccelerate}
+        {itemFocused && (
+          <ThrowPanel key="throw" info={itemInfo} onThrowTrash={onThrowTrash} />
+        )}
+      </AnimatePresence>
+
+      {/* ── Sorting: HUD (top centre) ───────────────────────────── */}
+      <AnimatePresence>
+        {isSorting && <SortingHUD key="sorting-hud" score={sortingScore} />}
+      </AnimatePresence>
+
+      {/* ── Loading: bale counter (bottom centre) ───────────────── */}
+      <AnimatePresence>
+        {isLoading && <LoadingHUD key="loading-hud" loadedBales={loadedBales ?? 0} />}
+      </AnimatePresence>
+
+      {/* ── Manufacturing: control panel (bottom centre) ─────────── */}
+      <AnimatePresence>
+        {isMfg && mfgPhase !== 'done' && (
+          <MfgPanel
+            key="mfg-panel"
+            pelletCount={mfgPelletCount ?? 0}
+            phase={mfgPhase}
+            onDropPellets={onDropPellets}
+            onThermalPress={onThermalPress}
           />
         )}
       </AnimatePresence>
 
-      {/* BALING panel */}
+      {/* ── Manufacturing: finale restart screen ─────────────────── */}
       <AnimatePresence>
-        {sceneState === 'BALING' && (
-          <BalingPanel key="baling" balesInTruck={balesInTruck} />
-        )}
-      </AnimatePresence>
-
-      {/* MANUFACTURING panel */}
-      <AnimatePresence>
-        {sceneState === 'MANUFACTURING' && (
-          <MfgPanel key="mfg"
-            mfgPhase={mfgPhase}
-            onTriggerFill={onTriggerFill}
-            onTriggerPress={onTriggerPress}
-            onMfgReset={onMfgReset}
-          />
+        {isMfg && mfgPhase === 'done' && (
+          <RestartScreen key="restart" onRestart={onRestart} />
         )}
       </AnimatePresence>
 

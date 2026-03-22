@@ -1,165 +1,210 @@
 /**
- * App.jsx — Root component & global state machine
- * ─────────────────────────────────────────────────
- * Scene States:
- *   MENU          → Act 1: wide desk overview (4 stations visible)
- *   BIN           → Act 2: recycling bin
- *   ITEM_FOCUS    → Act 2 sub-state: single recyclable item in focus
- *   BELT          → Act 3: conveyor belt control panel
- *   BALING        → Act 4: baling & shipping — drag bales into truck
- *   MANUFACTURING → Act 5: thermal forming — fill pellets + press bottle
+ * App.jsx — Root component & global state machine (V2)
+ * ─────────────────────────────────────────────────────
+ * Scene States (game progress):
+ *   SCENE_GARAGE        → Act 1: garage trash sorting
+ *   TRANSITION_1        → Cinematic: fade to black + truck cutscene
+ *   SCENE_SORTING       → Act 2: Overcooked belt game  [Stage 2]
+ *   TRANSITION_2        → Cinematic: fade to back alley
+ *   SCENE_LOADING       → Act 3: back alley truck load  [Stage 2]
+ *   TRANSITION_3        → Cinematic: drive to factory
+ *   SCENE_MANUFACTURING → Act 4: physics molding        [Stage 2]
+ *   SCENE_SUNFLOWER     → Finale: sunflower bloom        [Stage 2]
  */
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import Scene from './Scene'
-import UI from './UI'
+import UI    from './UI'
 import './styles.css'
 
-// ─── Scene state constants ─────────────────────────────────────────────────
 export const SCENE_STATES = {
-  MENU:          'MENU',
-  BIN:           'BIN',
-  BELT:          'BELT',
-  ITEM_FOCUS:    'ITEM_FOCUS',
-  BALING:        'BALING',
-  MANUFACTURING: 'MANUFACTURING',
+  SCENE_GARAGE:        'SCENE_GARAGE',
+  TRANSITION_1:        'TRANSITION_1',
+  SCENE_SORTING:       'SCENE_SORTING',
+  TRANSITION_2:        'TRANSITION_2',
+  SCENE_LOADING:       'SCENE_LOADING',
+  TRANSITION_3:        'TRANSITION_3',
+  SCENE_MANUFACTURING: 'SCENE_MANUFACTURING',
+  SCENE_SUNFLOWER:     'SCENE_SUNFLOWER',
 }
 
-export const ITEM_IDS = { CAN: 'can', BOTTLE: 'bottle', PAPER: 'paper' }
+// Recyclability truth table — App.jsx is the authority for game logic.
+// GarageScene owns the visual definitions; this owns correctness.
+const TRASH_RECYCLABLE = {
+  can:       true,
+  bottle:    true,
+  newspaper: true,
+  wrapper:   false,
+  styrofoam: false,
+}
 
 function App() {
-  // ── Scene navigation ───────────────────────────────────────────────────
-  const [sceneState, setSceneState] = useState(SCENE_STATES.MENU)
-  const [selectedItem, setSelectedItem] = useState(null)
+  // ── Core state ───────────────────────────────────────────────────────────
+  const [sceneState,    setSceneState]    = useState(SCENE_STATES.SCENE_GARAGE)
+  const [garageScore,   setGarageScore]   = useState(0)
+  const [selectedTrash, setSelectedTrash] = useState(null)
+  const [clearedTrash,  setClearedTrash]  = useState([])  // correctly sorted IDs
+  const [sortingScore,  setSortingScore]  = useState(0)
+  const [loadedBales,   setLoadedBales]   = useState(0)
+  // pendingThrow: { id, bin } — staged while the fly-to-bin GSAP plays
+  const [pendingThrow,  setPendingThrow]  = useState(null)
 
-  // ── Act 3 — Belt controls ──────────────────────────────────────────────
-  const [beltPaused, setBeltPaused] = useState(false)
-  const [sortMode,   setSortMode]   = useState(0)
-  const [beltSpeed,  setBeltSpeed]  = useState(1)
+  // ── Manufacturing state ──────────────────────────────────────────────────
+  // Each pellet: { id, color, startX, startY, startZ }
+  const [mfgPellets, setMfgPellets] = useState([])
+  const [mfgPhase,   setMfgPhase]   = useState('idle') // idle|pressing|pot|sunflower|done
 
-  // ── Act 4 — Baling ────────────────────────────────────────────────────
-  // balesInTruck is the authoritative counter; BalingStation reads it to
-  // know when to trigger the truck departure animation, and UI reads it
-  // to show the capacity bar.
-  const [balesInTruck, setBalesInTruck] = useState(0)
+  // ── Garage handlers ──────────────────────────────────────────────────────
 
-  // ── Act 5 — Manufacturing ─────────────────────────────────────────────
-  // mfgPhase drives both 3D animations (ManufacturingStation) and
-  // the HTML button enable/disable states (UI).
-  // 'idle' | 'filling' | 'filled' | 'pressing' | 'done'
-  const [mfgPhase, setMfgPhase] = useState('idle')
-
-  // ── Navigation ────────────────────────────────────────────────────────
-  const handleBinClick = useCallback(() => setSceneState(SCENE_STATES.BIN), [])
-
-  const handleBeltClick = useCallback(() => {
-    setSceneState(SCENE_STATES.BELT)
-    setBeltPaused(false)
-    setBeltSpeed(1)
-    setSortMode(0)
-  }, [])
-
-  const handleItemClick = useCallback((itemId) => {
-    setSelectedItem(itemId)
-    setSceneState(SCENE_STATES.ITEM_FOCUS)
-  }, [])
-
-  const handleBalingClick = useCallback(() => {
-    setSceneState(SCENE_STATES.BALING)
-    setBalesInTruck(0)
-  }, [])
-
-  const handleManufacturingClick = useCallback(() => {
-    setSceneState(SCENE_STATES.MANUFACTURING)
-    setMfgPhase('idle')
+  /** Player clicks a trash item on the floor — opens info card */
+  const handleTrashClick = useCallback((id) => {
+    setSelectedTrash(id)
   }, [])
 
   /**
-   * Universal Back — steps through the state hierarchy:
-   *   ITEM_FOCUS → BIN → MENU
-   *   all others → MENU
+   * Player presses a throw button.
+   * bin: 'recycle' | 'non-recycle'
+   *
+   * Correct throw → stage a pendingThrow so GarageScene plays the fly
+   *                 animation; score/cleared are applied in handleThrowAnimComplete.
+   * Wrong throw   → just deselect; GarageScene snaps the item back to floor.
+   */
+  const handleThrowTrash = useCallback((bin) => {
+    if (!selectedTrash) return
+    const isRecyclable = TRASH_RECYCLABLE[selectedTrash] ?? false
+    const correct = (bin === 'recycle') === isRecyclable
+    if (correct) {
+      // Stage the animation — scoring happens after GSAP onComplete
+      setPendingThrow({ id: selectedTrash, bin })
+    }
+    // Always deselect so the UI panel disappears immediately
+    setSelectedTrash(null)
+  }, [selectedTrash])
+
+  /**
+   * Called by GarageScene when the fly-to-bin GSAP animation finishes.
+   * Now it is safe to remove the item and credit the score.
+   */
+  const handleThrowAnimComplete = useCallback((id) => {
+    setClearedTrash((prev) => [...prev, id])
+    setGarageScore((s) => s + 1)
+    setPendingThrow(null)
+  }, [])
+
+  /**
+   * Deselect current item (Back button while item is focused).
+   * No scene navigation back — garage is the first scene.
    */
   const handleBack = useCallback(() => {
-    if (sceneState === SCENE_STATES.ITEM_FOCUS) {
-      setSceneState(SCENE_STATES.BIN)
-      setSelectedItem(null)
-    } else {
-      setSceneState(SCENE_STATES.MENU)
+    setSelectedTrash(null)
+  }, [])
+
+  /**
+   * Called by OvercookedBeltScene on each item exit.
+   * delta: 1 (correct) or 0 (wrong — score unchanged but callback still fires)
+   */
+  const handleItemScored = useCallback((delta) => {
+    if (delta > 0) setSortingScore((s) => s + delta)
+  }, [])
+
+  /** Called by AlleyLoadingScene each time a bale lands in the truck */
+  const handleBaleLoaded = useCallback(() => {
+    setLoadedBales((n) => n + 1)
+  }, [])
+
+  // ── Manufacturing handlers ────────────────────────────────────────────────
+
+  /** Drop 10 pellets of a given colour into the mold */
+  const handleDropPellets = useCallback((color) => {
+    if (mfgPhase !== 'idle') return
+    setMfgPellets((prev) => [
+      ...prev,
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id:     `${color}-${Date.now()}-${i}`,
+        color,
+        startX: (Math.random() - 0.5) * 1.4,   // -0.7 … 0.7
+        startY: 2.8 + Math.random() * 2.0,       // 2.8 … 4.8
+        startZ: (Math.random() - 0.5) * 1.4,
+      })),
+    ])
+  }, [mfgPhase])
+
+  /** Activate the thermal press (requires 20+ pellets) */
+  const handleThermalPress = useCallback(() => {
+    if (mfgPellets.length < 20 || mfgPhase !== 'idle') return
+    setMfgPhase('pressing')
+  }, [mfgPellets.length, mfgPhase])
+
+  /** Phase advancement driven by PhysicsMoldingScene */
+  const handleMfgPhaseChange = useCallback((phase) => {
+    setMfgPhase(phase)
+  }, [])
+
+  /** Full game restart — returns to Act 1 */
+  const handleRestart = useCallback(() => {
+    setSceneState(SCENE_STATES.SCENE_GARAGE)
+    setGarageScore(0)
+    setSelectedTrash(null)
+    setClearedTrash([])
+    setSortingScore(0)
+    setLoadedBales(0)
+    setPendingThrow(null)
+    setMfgPellets([])
+    setMfgPhase('idle')
+  }, [])
+
+  // ── Transition auto-advance ──────────────────────────────────────────────
+  // Each TRANSITION_N state fades to black for 2.5 s then moves to the next scene.
+  useEffect(() => {
+    const ADVANCE = {
+      TRANSITION_1: 'SCENE_SORTING',
+      TRANSITION_2: 'SCENE_LOADING',
+      TRANSITION_3: 'SCENE_MANUFACTURING',
     }
+    const next = ADVANCE[sceneState]
+    if (!next) return
+    const timer = setTimeout(() => setSceneState(next), 2500)
+    return () => clearTimeout(timer)
   }, [sceneState])
 
-  // ── Act 3 handlers ────────────────────────────────────────────────────
-  const handlePauseBelt  = useCallback(() => setBeltPaused((p) => !p), [])
-  const handleSortMode   = useCallback(() => setSortMode((m) => (m + 1) % 3), [])
-  const handleAccelerate = useCallback(
-    () => setBeltSpeed((s) => Math.min(+(s + 0.5).toFixed(1), 3)),
-    []
-  )
-
-  // ── Act 4 handlers ────────────────────────────────────────────────────
-  /** Called by BalingStation each time a bale snaps into the truck */
-  const handleBaleSnapped = useCallback(
-    () => setBalesInTruck((n) => Math.min(n + 1, 3)),
-    []
-  )
-  /** Called by BalingStation after truck drives away and resets */
-  const handleBaleReset   = useCallback(() => setBalesInTruck(0), [])
-
-  // ── Act 5 handlers ────────────────────────────────────────────────────
-  /** ManufacturingStation calls this when a GSAP animation finishes */
-  const handleMfgPhaseComplete = useCallback(
-    (nextPhase) => setMfgPhase(nextPhase),
-    []
-  )
-  /** "Dispense Pellets" button in UI */
-  const handleTriggerFill = useCallback(() => {
-    if (mfgPhase === 'idle') setMfgPhase('filling')
-  }, [mfgPhase])
-
-  /** "Thermal Press" button in UI */
-  const handleTriggerPress = useCallback(() => {
-    if (mfgPhase === 'filled') setMfgPhase('pressing')
-  }, [mfgPhase])
-
-  /** "Reset" button in UI (after 'done') */
-  const handleMfgReset = useCallback(() => setMfgPhase('idle'), [])
+  /** Called by GarageScene after the win fireworks finish */
+  const handleSceneComplete = useCallback((nextState) => {
+    setSceneState(nextState)
+  }, [])
 
   return (
     <div className="app">
-      {/* ── 3D WebGL canvas ───────────────────────────────────────── */}
+      {/* ── 3D WebGL canvas ─────────────────────────────────────────── */}
       <Scene
         sceneState={sceneState}
-        selectedItem={selectedItem}
-        beltPaused={beltPaused}
-        sortMode={sortMode}
-        beltSpeed={beltSpeed}
-        balesInTruck={balesInTruck}
+        garageScore={garageScore}
+        selectedTrash={selectedTrash}
+        clearedTrash={clearedTrash}
+        pendingThrow={pendingThrow}
+        sortingScore={sortingScore}
+        mfgPellets={mfgPellets}
         mfgPhase={mfgPhase}
-        onBinClick={handleBinClick}
-        onBeltClick={handleBeltClick}
-        onItemClick={handleItemClick}
-        onBalingClick={handleBalingClick}
-        onManufacturingClick={handleManufacturingClick}
-        onBaleSnapped={handleBaleSnapped}
-        onBaleReset={handleBaleReset}
-        onMfgPhaseComplete={handleMfgPhaseComplete}
+        onTrashClick={handleTrashClick}
+        onThrowAnimComplete={handleThrowAnimComplete}
+        onItemScored={handleItemScored}
+        onBaleLoaded={handleBaleLoaded}
+        onMfgPhaseChange={handleMfgPhaseChange}
+        onSceneComplete={handleSceneComplete}
       />
 
-      {/* ── HTML overlay UI ───────────────────────────────────────── */}
+      {/* ── HTML overlay UI ─────────────────────────────────────────── */}
       <UI
         sceneState={sceneState}
-        selectedItem={selectedItem}
-        beltPaused={beltPaused}
-        sortMode={sortMode}
-        beltSpeed={beltSpeed}
-        balesInTruck={balesInTruck}
+        garageScore={garageScore}
+        selectedTrash={selectedTrash}
+        sortingScore={sortingScore}
+        loadedBales={loadedBales}
+        mfgPelletCount={mfgPellets.length}
         mfgPhase={mfgPhase}
         onBack={handleBack}
-        onPauseBelt={handlePauseBelt}
-        onSortMode={handleSortMode}
-        onAccelerate={handleAccelerate}
-        onTriggerFill={handleTriggerFill}
-        onTriggerPress={handleTriggerPress}
-        onMfgReset={handleMfgReset}
+        onThrowTrash={handleThrowTrash}
+        onDropPellets={handleDropPellets}
+        onThermalPress={handleThermalPress}
+        onRestart={handleRestart}
       />
     </div>
   )

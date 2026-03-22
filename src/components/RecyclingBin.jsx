@@ -53,8 +53,8 @@ export const ITEMS_CONFIG = [
 
 export default function RecyclingBin({ sceneState, selectedItem, onBinClick, onItemClick }) {
   const { binX, binZ } = useControls('📍 站点位置 (Positions)', {
-    binX: { value: -4, min: -8, max: 8, step: 0.1, label: '回收箱 X' },
-    binZ: { value: 0, min: -4, max: 4, step: 0.1, label: '回收箱 Z' },
+    binX: { value: -5.6, min: -8, max: 8, step: 0.1, label: '回收箱 X' },
+    binZ: { value: 0.0, min: -4, max: 4, step: 0.1, label: '回收箱 Z' },
   })
   const glowRef = useRef()
 

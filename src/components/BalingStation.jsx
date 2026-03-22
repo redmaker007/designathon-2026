@@ -57,7 +57,7 @@ export default function BalingStation({
   onBalingClick,
 }) {
     const { balingX, balingZ } = useControls('📍 站点位置 (Positions)', {
-    balingX: { value: -3.5, min: -8, max: 8, step: 0.1, label: '打包站 X' },
+    balingX: { value: -2.9, min: -8, max: 8, step: 0.1, label: '打包站 X' },
     balingZ: { value: -1.5, min: -4, max: 4, step: 0.1, label: '打包站 Z' },
   })
   const truckRef      = useRef()

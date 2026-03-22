@@ -42,7 +42,7 @@ export default function ManufacturingStation({
   onMfgClick,       // called from MENU to enter MANUFACTURING state
 }) {
     const { mfgX, mfgZ } = useControls('📍 站点位置 (Positions)', {
-    mfgX: { value: 5.0, min: -8, max: 8, step: 0.1, label: '制造站 X' },
+    mfgX: { value: 4.9, min: -8, max: 8, step: 0.1, label: '制造站 X' },
     mfgZ: { value: -1.0, min: -4, max: 4, step: 0.1, label: '制造站 Z' },
   })
   const pressHeadRef  = useRef()   // moves on Y axis during press
